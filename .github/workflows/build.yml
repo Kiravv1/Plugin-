@@ -22,6 +22,10 @@ jobs:
       - name: Extract and Build with Maven
         run: |
           unzip -o "*.zip"
+          RUNE_FILE=$(find . -name "RuneManager.java" | head -n 1)
+          if [ -n "$RUNE_FILE" ]; then
+            python3 -c 'import sys; p=sys.argv[1]; s=open(p,encoding="utf-8").read(); s=s if "finalProf" in s else s.replace("try { prof = Villager.Profession.valueOf(profName); } catch (Exception e) { prof = Villager.Profession.LIBRARIAN; }", "try { prof = Villager.Profession.valueOf(profName); } catch (Exception e) { prof = Villager.Profession.LIBRARIAN; }\n        final Villager.Profession finalProf = prof;").replace("vil.setProfession(prof);", "vil.setProfession(finalProf);"); open(p,"w",encoding="utf-8").write(s)' "$RUNE_FILE"
+          fi
           POM_FILE=$(find . -name "pom.xml" | head -n 1)
           echo "Found POM at: $POM_FILE"
           mvn -B -f "$POM_FILE" clean package
