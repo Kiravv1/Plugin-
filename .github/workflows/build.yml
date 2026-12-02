@@ -1,9 +1,13 @@
-name: Build SurvivalPlus JAR
+name: Build StrawberryCore JAR (Java 25)
 
 on:
   push:
     branches: [ "main", "master" ]
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -13,26 +17,81 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 25
+      - name: Set up JDK 25 (Temurin)
         uses: actions/setup-java@v4
         with:
           java-version: '25'
           distribution: 'temurin'
 
-      - name: Extract and Build with Maven
+      - name: Cache Maven packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository
+          key: ${{ runner.os }}-maven-java25-${{ hashFiles('**/*.zip', '**/pom.xml') }}
+          restore-keys: |
+            ${{ runner.os }}-maven-java25-
+
+      - name: Prepare Source (Auto-detect ZIP or Direct Repo)
+        id: prepare
+        shell: bash
         run: |
-          unzip -o "*.zip"
-          RUNE_FILE=$(find . -name "RuneManager.java" | head -n 1)
-          if [ -n "$RUNE_FILE" ]; then
-            python3 -c 'import sys; p=sys.argv[1]; s=open(p,encoding="utf-8").read(); s=s if "finalProf" in s else s.replace("try { prof = Villager.Profession.valueOf(profName); } catch (Exception e) { prof = Villager.Profession.LIBRARIAN; }", "try { prof = Villager.Profession.valueOf(profName); } catch (Exception e) { prof = Villager.Profession.LIBRARIAN; }\n        final Villager.Profession finalProf = prof;").replace("vil.setProfession(prof);", "vil.setProfession(finalProf);"); open(p,"w",encoding="utf-8").write(s)' "$RUNE_FILE"
+          set -e
+          rm -rf _build
+          mkdir -p _build
+
+          LATEST_ZIP=$(ls -t *.zip 2>/dev/null | head -n 1 || true)
+          if [ -n "$LATEST_ZIP" ]; then
+            echo "📦 Extracting latest ZIP: $LATEST_ZIP"
+            unzip -q -o "$LATEST_ZIP" -d _build
+            POM_FILE=$(find _build -name "pom.xml" | head -n 1)
+          else
+            echo "📁 No ZIP found; using repository source directly."
+            POM_FILE=$(find . -maxdepth 3 -name "pom.xml" | head -n 1)
           fi
-          POM_FILE=$(find . -name "pom.xml" | head -n 1)
-          echo "Found POM at: $POM_FILE"
-          mvn -B -f "$POM_FILE" clean package
+
+          if [ -z "$POM_FILE" ]; then
+            echo "❌ Error: pom.xml not found!"
+            exit 1
+          fi
+
+          echo "pom_file=$POM_FILE" >> "$GITHUB_OUTPUT"
+          echo "✅ Found POM at: $POM_FILE"
+
+      - name: Verify Environment & Build with Maven
+        shell: bash
+        run: |
+          set -e
+          java -version
+          mvn -version
+          mvn -B -f "${{ steps.prepare.outputs.pom_file }}" clean package
+
+      - name: Collect JAR & Write Summary
+        id: collect
+        shell: bash
+        run: |
+          set -e
+          mkdir -p dist
+          JAR_FILE=$(find . -path "*/target/*.jar" ! -name "original-*.jar" | head -n 1)
+          if [ -z "$JAR_FILE" ]; then
+            echo "❌ Error: Compiled JAR not found!"
+            exit 1
+          fi
+          cp "$JAR_FILE" dist/
+          JAR_NAME=$(basename "$JAR_FILE")
+          JAR_SIZE=$(du -h "$JAR_FILE" | cut -f1)
+          echo "jar_name=$JAR_NAME" >> "$GITHUB_OUTPUT"
+          {
+            echo "## 🍓 StrawberryCore Build Summary"
+            echo "- **JAR:** \`$JAR_NAME\`"
+            echo "- **Size:** \`$JAR_SIZE\`"
+            echo "- **Java:** \`25 (Temurin)\`"
+            echo "- **Status:** ✅ Ready for Paper 26.2"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload compiled JAR
         uses: actions/upload-artifact@v4
         with:
-          name: SurvivalPlus-Plugin
-          path: "**/target/*.jar"
+          name: StrawberryCore-JAR
+          path: dist/*.jar
+          retention-days: 30
           if-no-files-found: error
